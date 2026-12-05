@@ -10,8 +10,7 @@ and anything else that reads `AGENTS.md` or the
 
 ## Contents
 
-- [`user/AGENTS.md`](user/AGENTS.md): user-level collaboration preferences,
-  kept separate from the project-level guidelines.
+- [`user/AGENTS.md`](user/AGENTS.md): user-level collaboration preferences.
 - [`skills/`](skills/): cross-agent skills; each skill is a directory
   containing a `SKILL.md` plus optional resources.
 
