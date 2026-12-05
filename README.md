@@ -1,8 +1,7 @@
 # Agents
 
-Shared standards and skills for AI coding agents: Claude Code, Codex CLI,
-and anything else that reads `AGENTS.md` or the
-[SKILL.md](https://agentskills.io) format.
+Skills for AI coding agents: Claude Code, Codex CLI, and anything else that
+reads the [SKILL.md](https://agentskills.io) format.
 
 ## Featured in
 
@@ -10,7 +9,6 @@ and anything else that reads `AGENTS.md` or the
 
 ## Contents
 
-- [`user/AGENTS.md`](user/AGENTS.md): user-level collaboration preferences.
 - [`skills/`](skills/): cross-agent skills; each skill is a directory
   containing a `SKILL.md` plus optional resources.
 
