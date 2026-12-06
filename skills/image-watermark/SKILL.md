@@ -25,7 +25,8 @@ uv run <script> shots/ --text "@ScarletKc" --style glass --out-dir out --preview
 
 Inputs are files or folders. Each output is written as
 `<name>-watermarked.<ext>` next to its input or in `--out-dir`; an existing
-file is never replaced without `--force`. Every image gets one JSON line
+file is never replaced without `--force`, and two inputs in one run never
+share an output, so the second one fails. Every image gets one JSON line
 with the output path, the watermark box in pixels and in percent of the
 displayed image, the font and text color used, the encoding, and
 `outside_watermark`, which says whether untouched pixels stayed identical or
@@ -81,8 +82,9 @@ how it displays, while its pixels stay in stored order.
 
 - PNG, WebP, and BMP are written losslessly, and every pixel outside the
   watermark stays identical; the script verifies this before it writes the
-  output. Palette images are expanded to RGB or RGBA, and lossy WebP is
-  saved as lossless WebP, so those files can grow.
+  output. Palette images are expanded to RGB or RGBA, a PNG's transparent
+  color becomes an alpha channel, and lossy WebP is saved as lossless WebP,
+  so those files can grow.
 - JPEG cannot be edited without re-encoding. The script reuses the original
   quantization tables, chroma subsampling, and progressive setting, and
   keeps 4:2:0 chroma planes as stored, so untouched areas change very
@@ -90,8 +92,9 @@ how it displays, while its pixels stay in stored order.
   files change more. When untouched pixels must stay bit-identical, write
   `--format png` or `--format webp` instead, at the cost of a larger file.
 - Inputs that cannot be written back faithfully are refused with the
-  reason: animated images, 16-bit PNG, unusual JPEG subsampling, and CMYK
-  to PNG or WebP. A multi-picture JPEG (MPO) keeps only its primary image,
+  reason: animated images, 16-bit PNG, unusual JPEG subsampling, CMYK to
+  PNG or WebP, and WebP output over 16,383 pixels on a side. A
+  multi-picture JPEG (MPO) keeps only its primary image,
   and the report names what was dropped, such as an HDR gain map.
 
 ## Fonts

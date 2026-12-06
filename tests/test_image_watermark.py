@@ -139,22 +139,71 @@ class LosslessOutputTests(WatermarkTestCase):
 
     def test_exif_orientation_places_by_display_and_keeps_storage(self):
         display = photo((300, 400))
-        stored = display.transpose(Image.Transpose.ROTATE_90)
+        # Orientation 2 maps to FLIP_LEFT_RIGHT, whose enum value is 0.
+        for orientation, to_stored in ((6, Image.Transpose.ROTATE_90), (2, Image.Transpose.FLIP_LEFT_RIGHT)):
+            with self.subTest(orientation=orientation):
+                stored = display.transpose(to_stored)
+                exif = Image.Exif()
+                exif[0x0112] = orientation
+                source = self.root / f"portrait-{orientation}.png"
+                stored.save(source, exif=exif.tobytes())
+                record = self.watermark(source, "--position", "bottom-right")
+
+                self.assertEqual(record["size"], [300, 400])
+                self.assertEqual(record["outside_watermark"], {"identical": True})
+                with Image.open(record["output"]) as after:
+                    self.assertEqual(after.size, stored.size)
+                    self.assertEqual(after.getexif().get(0x0112), orientation)
+                    shown = ImageOps.exif_transpose(after)
+                changed = ImageChops.difference(display, shown.convert("RGB")).getbbox()
+                self.assertIsNotNone(changed)
+                self.assertGreater(changed[0], 150)
+                self.assertGreater(changed[1], 200)
+
+    def test_oriented_tiff_is_placed_on_its_upright_pixels(self):
+        display = photo((300, 400))
         exif = Image.Exif()
         exif[0x0112] = 6
-        source = self.root / "portrait.png"
-        stored.save(source, exif=exif.tobytes())
-        record = self.watermark(source, "--position", "bottom-right")
+        source = self.root / "scan.tif"
+        display.transpose(Image.Transpose.ROTATE_90).save(source, exif=exif)
+        record = self.watermark(source, "--format", "png", "--position", "bottom-right")
 
         self.assertEqual(record["size"], [300, 400])
         with Image.open(record["output"]) as after:
-            self.assertEqual(after.size, stored.size)
-            self.assertEqual(after.getexif().get(0x0112), 6)
-            shown = ImageOps.exif_transpose(after)
-        changed = ImageChops.difference(display, shown.convert("RGB")).getbbox()
-        self.assertIsNotNone(changed)
+            self.assertEqual(after.size, (300, 400))
+            self.assertIsNone(after.getexif().get(0x0112))
+            changed = ImageChops.difference(display, after.convert("RGB")).getbbox()
         self.assertGreater(changed[0], 150)
         self.assertGreater(changed[1], 200)
+
+    def test_transparent_color_key_becomes_an_alpha_channel(self):
+        image = photo()
+        image.paste((255, 255, 255), (320, 240, 640, 480))
+        source = self.root / "keyed.png"
+        image.save(source, transparency=(255, 255, 255))
+        for extra in ((), ("--format", "webp")):
+            with self.subTest(extra=extra):
+                # White text on the transparent white corner must still show.
+                record = self.watermark(source, "--color", "#FFFFFF", *extra)
+
+                self.assertEqual(record["outside_watermark"], {"identical": True})
+                self.assertTrue(any("transparent color" in note for note in record["notes"]))
+                with Image.open(source) as before, Image.open(record["output"]) as after:
+                    self.assertEqual(after.mode, "RGBA")
+                    self.assertNotIn("transparency", after.info)
+                    self.assert_changes_near(before, after, record["watermark"]["box"], 2 * record["watermark"]["font_px"])
+                    self.assertEqual(after.getpixel((630, 300))[3], 0)
+                    ink = after.getchannel("A").crop(record["watermark"]["box"])
+                    self.assertGreater(ink.getextrema()[1], 200)
+
+    def test_bmp_keeps_its_resolution(self):
+        source = self.root / "scan.bmp"
+        photo().save(source, dpi=(300, 300))
+        record = self.watermark(source)
+
+        self.assertEqual(record["outside_watermark"], {"identical": True})
+        with Image.open(record["output"]) as after:
+            self.assertEqual(tuple(round(v) for v in after.info["dpi"]), (300, 300))
 
     def test_lossy_webp_is_saved_lossless(self):
         source = self.root / "photo.webp"
@@ -273,6 +322,81 @@ class PlacementTests(WatermarkTestCase):
         self.assertEqual(records[0]["watermark"]["style"], "glass")
         self.assertEqual(records[0]["watermark"]["position"], "bottom-left")
 
+    def test_position_flag_replaces_a_saved_point(self):
+        config = self.root / "preset.json"
+        config.write_text(json.dumps({"text": "x", "at": "50%,50%"}), encoding="utf-8")
+        source = self.root / "photo.png"
+        photo().save(source)
+        code, records = self.run_cli(source, "--config", config, "--position", "top-left")
+        self.assertEqual(code, 0, records)
+        self.assertEqual(records[0]["watermark"]["position"], "top-left")
+
+        code, records = self.run_cli(source, "--config", config, "--force")
+        self.assertEqual(code, 0, records)
+        self.assertEqual(records[0]["watermark"]["position"], "custom")
+
+
+class OutputSafetyTests(WatermarkTestCase):
+    def test_two_inputs_never_share_an_output(self):
+        photo().save(self.root / "shot.jpg", quality=90)
+        photo().transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(self.root / "shot.png")
+        out = self.root / "out"
+        code, records = self.run_cli(
+            self.root / "shot.jpg", self.root / "shot.png", "--text", "x", "--format", "png", "--out-dir", out, "--force"
+        )
+
+        self.assertEqual(code, 1)
+        self.assertTrue(records[0]["ok"], records[0])
+        self.assertIn("another input", records[1]["error"])
+        with Image.open(self.root / "shot.jpg") as first, Image.open(out / "shot-watermarked.png") as kept:
+            self.assertEqual(kept.convert("RGB").getpixel((0, 0)), first.convert("RGB").getpixel((0, 0)))
+
+    def test_previews_are_named_per_output_and_kept_without_force(self):
+        photo().save(self.root / "photo.jpg", quality=90)
+        photo().save(self.root / "photo.png")
+        previews = self.root / "previews"
+        code, records = self.run_cli(self.root / "photo.jpg", self.root / "photo.png", "--text", "x", "--preview-dir", previews)
+        self.assertEqual(code, 0, records)
+        self.assertEqual(
+            sorted(Path(record["preview"]).name for record in records),
+            ["photo-watermarked.jpg.preview.png", "photo-watermarked.png.preview.png"],
+        )
+
+        other = self.root / "other"
+        code, records = self.run_cli(self.root / "photo.png", "--text", "x", "--preview-dir", previews, "--out-dir", other)
+        self.assertEqual(code, 1)
+        self.assertIn("already exists", records[0]["error"])
+        self.assertFalse((other / "photo-watermarked.png").exists())
+
+    def test_does_not_write_through_a_file_at_the_temporary_name(self):
+        source = self.root / "photo.png"
+        photo().save(source)
+        planted = self.root / ".photo-watermarked.png.fixed.tmp"
+        planted.write_bytes(b"keep me")
+        with mock.patch.object(wm.secrets, "token_hex", return_value="fixed"):
+            code, records = self.run_cli(source, "--text", "x")
+
+        self.assertEqual(code, 1)
+        self.assertIn("FileExistsError", records[0]["error"])
+        self.assertEqual(planted.read_bytes(), b"keep me")
+        self.assertFalse((self.root / "photo-watermarked.png").exists())
+
+    def test_does_not_follow_a_link_at_the_temporary_name(self):
+        source = self.root / "photo.png"
+        photo().save(source)
+        victim = self.root / "victim.txt"
+        victim.write_bytes(b"keep me")
+        link = self.root / ".photo-watermarked.png.fixed.tmp"
+        try:
+            link.symlink_to(victim)
+        except OSError:
+            self.skipTest("this system does not allow creating symbolic links")
+        with mock.patch.object(wm.secrets, "token_hex", return_value="fixed"):
+            code, _ = self.run_cli(source, "--text", "x")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(victim.read_bytes(), b"keep me")
+
 
 class FailureTests(WatermarkTestCase):
     def run_parser_error(self, *args):
@@ -343,6 +467,17 @@ class FailureTests(WatermarkTestCase):
         self.assertEqual(code, 1)
         self.assertIn("no installed font covers", records[0]["error"])
         self.assertIn("fonts-noto-cjk", records[0]["error"])
+
+    def test_webp_size_limit_fails_only_that_input(self):
+        tall = self.root / "tall.png"
+        Image.new("RGB", (64, 16384), (40, 40, 40)).save(tall)
+        small = self.root / "small.png"
+        photo().save(small)
+        code, records = self.run_cli(tall, small, "--text", "x", "--format", "webp")
+
+        self.assertEqual(code, 1)
+        self.assertIn("16383", records[0]["error"])
+        self.assertTrue(records[1]["ok"], records[1])
 
     def test_one_bad_input_does_not_stop_the_batch(self):
         good = self.root / "good.png"

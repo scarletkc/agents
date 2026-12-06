@@ -24,6 +24,7 @@ import io
 import json
 import math
 import os
+import secrets
 import struct
 import sys
 import unicodedata
@@ -986,8 +987,31 @@ INVERSE_TRANSPOSE = {
     Image.Transpose.ROTATE_90: Image.Transpose.ROTATE_270,
 }
 SUFFIXES = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "BMP": ".bmp"}
-EXPANDED_MODES = {"P": "RGB", "PA": "RGBA", "1": "L"}
 SUPPORTED_MODES = ("RGB", "RGBA", "L", "LA", "CMYK")
+WEBP_MAX_SIDE = 16383
+
+
+def display_transpose(image: Image.Image) -> Image.Transpose | None:
+    """The transpose that turns the stored pixels into what viewers show, from EXIF orientation."""
+    return ORIENTATION_TRANSPOSE.get(image.getexif().get(0x0112, 1))
+
+
+def expanded_mode(image: Image.Image) -> str | None:
+    """The mode to draw in when the stored one cannot hold the watermark faithfully, else None."""
+    # "transparency" here is a PNG color key: one gray level or RGB color
+    # stands for transparent, and watermark ink of that color would vanish.
+    keyed = "transparency" in image.info
+    if image.mode == "P":
+        return "RGBA" if image.has_transparency_data else "RGB"
+    if image.mode == "PA":
+        return "RGBA"
+    if image.mode == "1":
+        return "LA" if keyed else "L"
+    if image.mode == "L" and keyed:
+        return "LA"
+    if image.mode == "RGB" and keyed:
+        return "RGBA"
+    return None
 
 
 @dataclass
@@ -1076,8 +1100,6 @@ def open_source(path: Path, output_format: str) -> Source:
     if source_format == "PNG" and png_bit_depth(data) == 16:
         raise WatermarkError("16-bit PNG is not supported: Pillow would reduce it to 8 bits per channel")
 
-    orientation = image.getexif().get(0x0112, 1)
-    transpose = ORIENTATION_TRANSPOSE.get(orientation)
     info = dict(image.info)
     is_jpeg = source_format in ("JPEG", "MPO")
     if output_format == "keep":
@@ -1091,15 +1113,24 @@ def open_source(path: Path, output_format: str) -> Source:
         target = output_format.upper()
 
     if target == "JPEG":
-        return open_jpeg(path, data, image, info, transpose, notes)
+        # JPEG decoders leave the orientation to the viewer, and open_jpeg
+        # has to pick its decode mode before anything is loaded.
+        return open_jpeg(path, data, image, info, display_transpose(image), notes)
 
     image.load()
+    # Read the orientation after loading: Pillow's TIFF decoder rotates the
+    # pixels itself and drops the tag, while PNG and WebP leave both alone.
+    transpose = display_transpose(image)
     text = dict(image.text) if source_format == "PNG" else None
     mode = image.mode
-    if mode in EXPANDED_MODES:
-        expanded = "RGBA" if mode == "P" and image.has_transparency_data else EXPANDED_MODES[mode]
+    expanded = expanded_mode(image)
+    if expanded is not None:
+        keyed = mode in ("1", "L", "RGB") and "transparency" in image.info
         image = image.convert(expanded)
-        notes.append(f"Expanded {mode} pixels to {expanded} (lossless; the file may be larger).")
+        if keyed:
+            notes.append(f"Turned the transparent color into an alpha channel, {mode} to {expanded} (lossless; the file may be larger).")
+        else:
+            notes.append(f"Expanded {mode} pixels to {expanded} (lossless; the file may be larger).")
     if image.mode == "CMYK":
         raise WatermarkError("CMYK images can only be written back as JPEG")
     if image.mode not in SUPPORTED_MODES:
@@ -1109,20 +1140,22 @@ def open_source(path: Path, output_format: str) -> Source:
     options: dict[str, Any]
     if target == "PNG":
         options = png_save_options(info, text)
-        if "transparency" in info and image.mode in ("RGB", "L") and source_format == "PNG":
-            options["transparency"] = info["transparency"]
         if info.get("xmp") and source_format != "PNG":
             xmp = info["xmp"]
             options["pnginfo"].add_itxt("XML:com.adobe.xmp", xmp.decode("utf-8", "replace") if isinstance(xmp, bytes) else xmp)
         encoding = "PNG, lossless"
     elif target == "WEBP":
+        if max(image.size) > WEBP_MAX_SIDE:
+            raise WatermarkError(
+                f"{image.width}x{image.height} is too large for WebP, which allows {WEBP_MAX_SIDE} pixels per side; pass --format png"
+            )
         options = {"lossless": True, "exact": True, "quality": 90, "method": 4}
         options.update(metadata_options(info, ("icc_profile", "exif", "xmp")))
         encoding = "WebP, lossless"
         if source_format == "WEBP" and webp_is_lossy(data):
             notes.append("The source WebP was lossy; it is saved as lossless WebP so nothing is compressed again (the file may be larger).")
     else:
-        options = {}
+        options = metadata_options(info, ("dpi",))
         encoding = "BMP, uncompressed"
     if target != source_format and not (target == "JPEG" and is_jpeg):
         notes.append(f"Converted {source_format} to {target} as requested.")
@@ -1273,6 +1306,22 @@ def normalized_suffix(path: Path) -> str:
     return ".jpg" if suffix in (".jpg", ".jpeg", ".jpe") else suffix
 
 
+def path_key(path: Path) -> str:
+    """Compare paths as the file system does, so one run never writes a file twice."""
+    return os.path.normcase(os.path.realpath(path))
+
+
+def exclusive_temp(destination: Path) -> tuple[int, Path]:
+    """Create a new, empty file beside `destination` and return its descriptor and path.
+
+    The open fails rather than writing through a file or link someone else
+    placed at that name, which matters in folders other users can write to.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    temporary = destination.with_name(f".{destination.name}.{secrets.token_hex(6)}.tmp")
+    return os.open(temporary, flags, 0o666), temporary
+
+
 def write_preview(output: Image.Image, plate: tuple[int, int, int, int], destination: Path) -> None:
     left, top, right, bottom = plate
     reach = max(right - left, bottom - top) // 2 + (bottom - top)
@@ -1284,7 +1333,13 @@ def write_preview(output: Image.Image, plate: tuple[int, int, int, int], destina
     if crop.mode not in ("RGB", "RGBA", "L", "LA"):
         crop = crop.convert("RGB")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    crop.save(destination, "PNG")
+    descriptor, temporary = exclusive_temp(destination)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            crop.save(handle, "PNG")
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def watermark_file(
@@ -1294,16 +1349,25 @@ def watermark_file(
     out_dir: Path | None,
     force: bool,
     preview_dir: Path | None,
+    written: set[str],
 ) -> dict[str, Any]:
+    """Watermark one image. `written` holds the path_key of every file this run wrote."""
     source = open_source(path, settings.format)
     target = output or default_output(path, source.format, out_dir)
+    preview = preview_dir / f"{target.name}.preview.png" if preview_dir is not None else None
+    for planned in (target, preview):
+        # --force replaces files from earlier runs, never another input's result.
+        if planned is not None and path_key(planned) in written:
+            raise WatermarkError(f"{planned} was already written for another input in this run; rename one of them or use separate folders")
     if target.exists() and not force:
         if target.resolve() == path.resolve():
             raise WatermarkError("the output would replace the input; pass --force to allow that")
         raise WatermarkError(f"{target} already exists; pass --force to overwrite it")
+    if preview is not None and preview.exists() and not force:
+        raise WatermarkError(f"{preview} already exists; pass --force to overwrite it")
 
     canvas = source.image
-    display = canvas.transpose(source.transpose) if source.transpose else canvas.copy()
+    display = canvas.transpose(source.transpose) if source.transpose is not None else canvas.copy()
     view = analysis_view(source.reference, source.transpose)
     width, height = display.size
     short = min(width, height)
@@ -1319,15 +1383,16 @@ def watermark_file(
     align = "center" if settings.at is not None else text_align(position)
     stamp = render_stamp(settings, font, logo, layout, font_px, view, plate_xy, align)
     composite(display, stamp)
-    result = display.transpose(INVERSE_TRANSPOSE[source.transpose]) if source.transpose else display
+    result = display.transpose(INVERSE_TRANSPOSE[source.transpose]) if source.transpose is not None else display
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    descriptor, temporary = exclusive_temp(target)
     try:
-        result.save(temporary, source.format, **source.save_options)
-        with Image.open(temporary) as written:
-            written.load()
-            written_copy = written.copy()
+        with os.fdopen(descriptor, "wb") as handle:
+            result.save(handle, source.format, **source.save_options)
+        with Image.open(temporary) as saved:
+            saved.load()
+            written_copy = saved.copy()
         changed = stamp_footprint(stamp, (width, height))
         box = stored_box(changed, (width, height), source.transpose) if changed else (0, 0, 0, 0)
         if not source.lossless and changed:
@@ -1340,6 +1405,7 @@ def watermark_file(
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+    written.add(path_key(target))
 
     plate = stamp.plate
     report: dict[str, Any] = {
@@ -1371,17 +1437,17 @@ def watermark_file(
     }
     if settings.at is None and settings.position == "auto":
         report["watermark"]["auto_choice"] = position
-    if preview_dir is not None:
-        preview = preview_dir / f"{target.stem}.preview.png"
-        shown = written_copy.transpose(source.transpose) if source.transpose else written_copy
+    if preview is not None:
+        shown = written_copy.transpose(source.transpose) if source.transpose is not None else written_copy
         write_preview(shown, plate, preview)
+        written.add(path_key(preview))
         report["preview"] = str(preview)
     return report
 
 
 def analysis_view(reference: Image.Image, transpose: Image.Transpose | None) -> Image.Image:
     """RGB picture as viewers see it, used for color, placement and glass decisions."""
-    view = reference.transpose(transpose) if transpose else reference
+    view = reference.transpose(transpose) if transpose is not None else reference
     if "A" in view.getbands():
         # Treat transparent areas as dark: white text with a shadow then
         # stays readable on both light and dark page backgrounds.
@@ -1467,6 +1533,9 @@ def merged_values(args: argparse.Namespace) -> dict[str, Any]:
     values = dict(DEFAULTS)
     if args.config:
         values.update(load_config(args.config))
+    if args.position is not None and args.at is None:
+        # --position on the command line replaces a point saved in the preset.
+        values["at"] = None
     for key in CONFIG_KEYS:
         value = getattr(args, key, None)
         if value is not None:
@@ -1490,9 +1559,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.output and len(inputs) != 1:
         parser.error("--output works with a single input; use --out-dir for several")
     failures = 0
+    written: set[str] = set()
     for path in inputs:
         try:
-            emit(watermark_file(path, settings, args.output, args.out_dir, args.force, args.preview_dir))
+            emit(watermark_file(path, settings, args.output, args.out_dir, args.force, args.preview_dir, written))
         except (WatermarkError, OSError, Image.DecompressionBombError) as exc:
             failures += 1
             message = str(exc) if isinstance(exc, WatermarkError) else f"{type(exc).__name__}: {exc}"
