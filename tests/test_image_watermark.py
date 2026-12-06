@@ -4,9 +4,11 @@ import contextlib
 import importlib.util
 import io
 import json
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -159,6 +161,27 @@ class LosslessOutputTests(WatermarkTestCase):
                 self.assertIsNotNone(changed)
                 self.assertGreater(changed[0], 150)
                 self.assertGreater(changed[1], 200)
+
+    def test_png_exif_stored_after_the_image_data_is_kept(self):
+        display = photo((300, 400))
+        buffer = io.BytesIO()
+        display.transpose(Image.Transpose.ROTATE_90).save(buffer, "PNG")
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        payload = exif.tobytes()[6:]  # eXIf chunks omit the "Exif\0\0" prefix
+        chunk = struct.pack(">I", len(payload)) + b"eXIf" + payload + struct.pack(">I", zlib.crc32(b"eXIf" + payload))
+        data = buffer.getvalue()
+        source = self.root / "late-exif.png"
+        source.write_bytes(data[:-12] + chunk + data[-12:])  # just before IEND
+        record = self.watermark(source, "--position", "bottom-right")
+
+        self.assertEqual(record["size"], [300, 400])
+        with Image.open(record["output"]) as after:
+            self.assertEqual(after.getexif().get(0x0112), 6)
+            shown = ImageOps.exif_transpose(after)
+        changed = ImageChops.difference(display, shown.convert("RGB")).getbbox()
+        self.assertGreater(changed[0], 150)
+        self.assertGreater(changed[1], 200)
 
     def test_oriented_tiff_is_placed_on_its_upright_pixels(self):
         display = photo((300, 400))

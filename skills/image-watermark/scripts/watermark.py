@@ -1118,8 +1118,10 @@ def open_source(path: Path, output_format: str) -> Source:
         return open_jpeg(path, data, image, info, display_transpose(image), notes)
 
     image.load()
-    # Read the orientation after loading: Pillow's TIFF decoder rotates the
-    # pixels itself and drops the tag, while PNG and WebP leave both alone.
+    # Read metadata and orientation only after loading: PNG chunks stored
+    # after the image data (such as a late eXIf) reach info during load(),
+    # and Pillow's TIFF decoder rotates the pixels itself and drops the tag.
+    info = dict(image.info)
     transpose = display_transpose(image)
     text = dict(image.text) if source_format == "PNG" else None
     mode = image.mode
