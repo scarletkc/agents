@@ -25,6 +25,7 @@ for the complete activation description and instructions.
 | [codex-cli](skills/codex-cli/SKILL.md) | Reach for the Codex CLI when a task is hard enough to earn it: second-model review, bounded hand-offs, sandbox permissions, and a model and effort matched to the difficulty. |
 | [devin-cli](skills/devin-cli/SKILL.md) | Hand bounded tasks to Devin CLI over ACP, keep its permissions single-use, watch progress, and resume the same session for follow-ups. |
 | [grok-cli](skills/grok-cli/SKILL.md) | Delegate work to Grok Build, keep its session for follow-ups, and inspect results while the supervising agent continues working. |
+| [image-watermark](skills/image-watermark/SKILL.md) | Stamp a text or logo watermark at a preset position without degrading the image, and report how much changed outside it. |
 | [marketing-copy](skills/marketing-copy/SKILL.md) | Write outbound promo copy that stays truthful, discloses only what may be public, and earns attention without hype. |
 | [product-writing](skills/product-writing/SKILL.md) | Write accurate product copy and useful technical docs. |
 | [scoped-change](skills/scoped-change/SKILL.md) | Hold a change to the size the request defines: no unrequested surfaces, no speculative layers, no half-applied edits. |
