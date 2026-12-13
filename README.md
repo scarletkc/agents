@@ -1,8 +1,7 @@
 # Agents
 
-Shared standards and skills for AI coding agents: Claude Code, Codex CLI,
-and anything else that reads `AGENTS.md` or the
-[SKILL.md](https://agentskills.io) format.
+Skills for AI coding agents: Claude Code, Codex CLI, and anything else that
+reads the [SKILL.md](https://agentskills.io) format.
 
 ## Featured in
 
@@ -10,11 +9,6 @@ and anything else that reads `AGENTS.md` or the
 
 ## Contents
 
-- [`AGENTS.md`](AGENTS.md): project-agnostic base guidelines. Copy it into a
-  repository and prepend the project-specific sections (structure, commands,
-  domain notes).
-- [`user/AGENTS.md`](user/AGENTS.md): user-level collaboration preferences,
-  kept separate from the project-level guidelines.
 - [`skills/`](skills/): cross-agent skills; each skill is a directory
   containing a `SKILL.md` plus optional resources.
 
@@ -30,6 +24,7 @@ for the complete activation description and instructions.
 | [codex-cli](skills/codex-cli/SKILL.md) | Reach for the Codex CLI when a task is hard enough to earn it: second-model review, bounded hand-offs, sandbox permissions, and a model and effort matched to the difficulty. |
 | [devin-cli](skills/devin-cli/SKILL.md) | Hand bounded tasks to Devin CLI over ACP, keep its permissions single-use, watch progress, and resume the same session for follow-ups. |
 | [grok-cli](skills/grok-cli/SKILL.md) | Delegate work to Grok Build, keep its session for follow-ups, and inspect results while the supervising agent continues working. |
+| [image-watermark](skills/image-watermark/SKILL.md) | Stamp a text or logo watermark at a preset position without degrading the image, and report how much changed outside it. |
 | [ux-writing](skills/ux-writing/SKILL.md) | Review user-facing copy and documentation for clarity, consistency, facts that do not go stale, and no leftover intermediate state. |
 <!-- skills:end -->
 

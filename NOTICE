@@ -2,3 +2,9 @@ scarletkc Agents
 Copyright 2026 scarletkc
 
 Canonical source: https://github.com/scarletkc/agents
+
+This product bundles the Inter typeface in
+skills/image-watermark/assets/Inter.ttf.
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+Licensed under the SIL Open Font License, Version 1.1; the license text is
+in skills/image-watermark/assets/Inter-OFL.txt.
