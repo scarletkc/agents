@@ -40,16 +40,41 @@ REASON = (
     "如果那段英文是用户明确要的（比如翻译或英文文案），不要重写，用中文补一句说明即可。"
 )
 
-FENCED_CODE = re.compile(r"(```|~~~).*?(?:\1|\Z)", re.DOTALL)
-INLINE_CODE = re.compile(r"`[^`\n]*`")
-URL = re.compile(r"https?://\S+")
-HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+# A span opens and closes with backtick runs of the same length.
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
+# ASCII URL characters without brackets, so a link's closing ")" or ">" and
+# the text right after it stay.
+URL = re.compile(r"https?://[\w\-.~:/?#@!$&'*+,;=%]+", re.ASCII)
+HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 LATIN = re.compile(r"[A-Za-z]")
+
+
+def strip_fenced_code(message: str) -> str:
+    """Drop fenced code blocks, following CommonMark's fence rules.
+
+    A block closes on a line holding only a run of its own fence character at
+    least as long as the opening run; without one it runs to the end.
+    """
+    kept: list[str] = []
+    fence = ""
+    for line in message.splitlines():
+        match = FENCE.match(line)
+        if fence:
+            run = match.group(1) if match else ""
+            if run[:1] == fence[:1] and len(run) >= len(fence) and not line[match.end():].strip():
+                fence = ""
+        elif match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
+            fence = match.group(1)
+        else:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def prose(message: str) -> str:
     """Return the message without code blocks, inline code and URLs."""
-    for pattern in (FENCED_CODE, INLINE_CODE, URL):
+    message = strip_fenced_code(message)
+    for pattern in (INLINE_CODE, URL):
         message = pattern.sub(" ", message)
     return message
 

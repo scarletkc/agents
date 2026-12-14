@@ -58,6 +58,27 @@ class RequireChineseReplyTest(unittest.TestCase):
         self.assert_passes(stop_event("```powershell\nGet-ChildItem -Force\n```"))
         self.assert_passes(stop_event("`git status`"))
 
+    def test_passes_chinese_right_after_links(self):
+        self.assert_passes(stop_event("[README](https://example.com)里有说明。"))
+        self.assert_passes(stop_event("<https://example.com>里有说明。"))
+        self.assert_passes(stop_event("https://example.com"))
+
+    def test_passes_nested_fences(self):
+        message = "````markdown\n```bash\ngit status\n```\n````"
+        self.assert_passes(stop_event(message))
+        self.assert_passes(stop_event("~~~\nnot closed by backticks\n```\n~~~"))
+
+    def test_passes_unclosed_fence(self):
+        self.assert_passes(stop_event("修好了：\n```python\nprint('hi')"))
+
+    def test_blocks_prose_after_inline_fence_marker(self):
+        self.assert_blocks(stop_event("`~~~` starts a code fence."))
+        self.assert_blocks(stop_event("```python``` is not a fence opener, so this is prose."))
+
+    def test_passes_double_backtick_code(self):
+        self.assert_passes(stop_event("``date``"))
+        self.assert_passes(stop_event("``a ` b``"))
+
     def test_passes_reply_without_letters(self):
         self.assert_passes(stop_event("👍"))
 
