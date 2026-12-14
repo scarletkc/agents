@@ -11,6 +11,8 @@ reads the [SKILL.md](https://agentskills.io) format.
 
 - [`skills/`](skills/): cross-agent skills; each skill is a directory
   containing a `SKILL.md` plus optional resources.
+- [`hooks/`](hooks/): Claude Code hook scripts; each script's docstring shows
+  how to register it.
 
 ## Skills
 
