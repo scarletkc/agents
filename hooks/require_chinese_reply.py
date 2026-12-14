@@ -7,8 +7,8 @@ covers only what Claude says to the user: files, commits, PRs, issues and
 comments keep their own language. Code blocks, inline code and URLs are left
 out of the check, so a reply that is only code passes.
 
-The hook fails open. Bad input, a missing message, or a turn that a Stop hook
-already sent back lets Claude stop as usual, so it never loops.
+The hook fails open: on bad input, a missing message, or a turn that a Stop
+hook already sent back, it lets Claude stop as usual, so it never loops.
 
 Register it in ~/.claude/settings.json. The `|| exit 0` keeps a missing script
 (exit code 2 from Python) from blocking every turn:
@@ -65,7 +65,8 @@ def strip_fenced_code(message: str) -> str:
         match = FENCE.match(line)
         if fence:
             run = match.group(1) if match else ""
-            if run[:1] == fence[:1] and len(run) >= len(fence) and not line[match.end():].strip():
+            closes = run[:1] == fence[:1] and len(run) >= len(fence)
+            if closes and not line[match.end():].strip():
                 fence = ""
         elif match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
             fence = match.group(1)
