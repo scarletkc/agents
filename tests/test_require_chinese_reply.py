@@ -43,6 +43,12 @@ class RequireChineseReplyTest(unittest.TestCase):
     def test_blocks_english_reply(self):
         self.assert_blocks(stop_event("Done. All tests pass and the branch is ready."))
 
+    def test_reason_leaves_files_and_github_text_alone(self):
+        result = run_hook(stop_event("All done."))
+        reason = json.loads(result.stdout)["reason"]
+        self.assertIn("只管对用户说的话", reason)
+        self.assertIn("提交信息", reason)
+
     def test_blocks_english_prose_around_code_with_chinese_comment(self):
         message = "Here is the fix:\n\n```python\nx = 1  # 修复\n```\n\nIt works now."
         self.assert_blocks(stop_event(message))

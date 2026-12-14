@@ -2,9 +2,10 @@
 """Claude Code Stop hook: send an all-English reply back for a Chinese one.
 
 When Claude's last message has Latin letters but no Chinese characters, the
-hook blocks the stop and tells Claude to answer again in Chinese. Code blocks,
-inline code and URLs are left out of the check, so a reply that is only code
-passes.
+hook blocks the stop and tells Claude to answer again in Chinese. The rule
+covers only what Claude says to the user: files, commits, PRs, issues and
+comments keep their own language. Code blocks, inline code and URLs are left
+out of the check, so a reply that is only code passes.
 
 The hook fails open. Bad input, a missing message, or a turn that a Stop hook
 already sent back lets Claude stop as usual, so it never loops.
@@ -34,9 +35,11 @@ import re
 import sys
 
 REASON = (
-    "你上一条回复里没有任何中文，但用户要求所有回复都用中文。"
+    "你上一条回复里没有任何中文，但用户要求你用中文和他们交流。"
     "请用中文把那条回复的内容重新说一遍：代码、命令、路径、报错原文和专有名词保持原样，"
-    "不要重复已经执行过的操作。之后的每条回复也都用中文。"
+    "不要重复已经执行过的操作。之后对用户的回复也都用中文。"
+    "这条要求只管对用户说的话：写进文件、代码、提交信息、PR、issue 和评论的内容，"
+    "照原来的语言和仓库惯例写，不要因此改成中文。"
     "如果那段英文是用户明确要的（比如翻译或英文文案），不要重写，用中文补一句说明即可。"
 )
 
