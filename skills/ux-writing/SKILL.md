@@ -1,6 +1,6 @@
 ---
 name: ux-writing
-description: "Judgment for text read by someone who wasn't there when it was written: user-facing output, error and help text, docs, comments, and generated deliverables. Use when that text is the substance of the work or under review."
+description: "Judgment for text people rely on to use or maintain software, as opposed to text read for its own sake: docs, interface and CLI copy, error messages, code comments. Use before writing or changing any of it, including as part of a code change, and when reviewing a diff that touches it."
 license: Apache-2.0
 metadata:
   author: scarletkc
