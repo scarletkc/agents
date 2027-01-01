@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -91,7 +92,7 @@ class DevinRunTests(unittest.TestCase):
         )
         self.assertEqual(summary["permissions_allowed"], 2)
         reasons = [entry["reason"] for entry in summary["permissions_denied"]]
-        self.assertIn("deny rule", reasons[0])
+        self.assertEqual(reasons[0], "matches deny rule: default git")
         self.assertEqual(summary["permissions_denied"][0]["command"], "git push origin main")
         self.assertIn("outside allowed roots", reasons[1])
 
@@ -100,8 +101,68 @@ class DevinRunTests(unittest.TestCase):
         self.assertEqual(self.outcomes()[904], {"outcome": "selected", "optionId": "reject_once"})
 
     def test_extra_deny_pattern_rejects_matching_command(self):
-        self.run_session("permissions", deny=[r"git\s+status"])
+        summary, _ = self.run_session("permissions", deny=[r"git\s+status"])
+        self.assertEqual(
+            summary["permissions_denied"][0]["reason"], r"matches deny rule: git\s+status"
+        )
         self.assertEqual(self.outcomes()[901]["optionId"], "reject_once")
+
+    def test_default_deny_sees_through_global_options_and_allows_read_only_forms(self):
+        policy = devin.Policy(self.workspace, list(devin.DEFAULT_DENY), [], read_only=False)
+        denied = (
+            "git push",
+            "git -C sub push",
+            'git -C "my dir" push',
+            "git -c user.name=x commit -m a",
+            "git -c user.name='a b' commit -m a",
+            "git --no-pager -C sub stash",
+            "git --git-dir .git --work-tree . reset --hard",
+            "git.exe push",
+            '& "C:\\Program Files\\Git\\cmd\\git.exe" push',
+            "git -C sub branch -D old",
+            "git stash",
+            "git stash pop",
+            "git stash list && git push",
+            "git status\ngit push",
+            "git worktree add ../x",
+            "git tag v1",
+            "git merge main",
+            "gh pr create",
+            "gh -R owner/repo pr merge 1",
+            "gh pr view 1; gh pr close 1",
+            "gh api repos/o/r",
+        )
+        allowed = (
+            "git status",
+            "git -C push status",
+            "git log --oneline",
+            "git stash list",
+            "git -C sub stash show -p",
+            "git worktree list",
+            "git tag --list",
+            "git tag -l",
+            "git merge-base a b",
+            "git branch --list",
+            "gh pr view 1",
+            "gh -R owner/repo pr diff 1",
+            "gh issue list",
+            "gh run list",
+        )
+        for expected, commands in ((False, denied), (True, allowed)):
+            for command in commands:
+                with self.subTest(command=command):
+                    tool = {
+                        "kind": "execute",
+                        "title": "Ran git",
+                        "_meta": {"cognition.ai/editableCommand": command},
+                    }
+                    self.assertEqual(policy.decide(tool)[0], expected)
+
+    def test_default_deny_handles_many_options_quickly(self):
+        policy = devin.Policy(self.workspace, list(devin.DEFAULT_DENY), [], read_only=False)
+        started = time.monotonic()
+        policy.decide({"kind": "execute", "title": "git" + " -C" * 2000 + " status"})
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_writes_without_a_path_and_read_only_shell_commands_are_rejected(self):
         policy = devin.Policy(self.workspace, [], [], read_only=False)
@@ -227,6 +288,13 @@ class DevinRunTests(unittest.TestCase):
 
 
 class DevinCliTests(unittest.TestCase):
+    def test_command_always_runs_in_process(self):
+        args = devin.parser().parse_args(["run", "--cwd", ".", "--prompt", "x"])
+        with patch.object(devin.shutil, "which", return_value="/bin/devin"):
+            self.assertEqual(
+                devin.build_command(args), ["/bin/devin", "acp", "--process-model", "in-process"]
+            )
+
     def test_command_passes_model_and_agent_type(self):
         args = devin.parser().parse_args(
             ["run", "--cwd", ".", "--prompt", "x", "--model", "m-high", "--agent-type", "review"]
@@ -234,7 +302,10 @@ class DevinCliTests(unittest.TestCase):
         with patch.object(devin.shutil, "which", return_value="/bin/devin"):
             self.assertEqual(
                 devin.build_command(args),
-                ["/bin/devin", "acp", "--model", "m-high", "--agent-type", "review"],
+                [
+                    "/bin/devin", "acp", "--process-model", "in-process",
+                    "--model", "m-high", "--agent-type", "review",
+                ],
             )
 
     def test_missing_executable_and_empty_prompt_are_errors(self):

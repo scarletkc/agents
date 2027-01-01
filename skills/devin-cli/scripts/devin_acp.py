@@ -30,11 +30,31 @@ EXIT_GRACE_SECONDS = 10
 
 # Commands a delegated worker should leave to the supervisor: history-changing
 # git operations, branch and worktree changes, and publishing through gh.
+# Global options may precede the subcommand (`git -C dir push`), and common
+# read-only forms (`git stash list`, `gh pr view`) stay allowed.
+_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
+
+
+def _cli(name: str, value_options: str) -> str:
+    """Match an executable and its global options, up to the subcommand."""
+    return (
+        rf"""\b(?i:{name}(?:\.exe)?)\\?["']?"""
+        rf"(?:\s+(?:(?:{value_options})\s+{_VALUE}|(?!(?:{value_options})\s)-\S+))*\s+"
+    )
+
+
+_GIT = _cli("git", r"-[Cc]|--(?:git-dir|work-tree|namespace|super-prefix|config-env)")
+_GH = _cli("gh", r"-R|--repo")
 DEFAULT_DENY = (
-    r"\bgit\s+(?:push|commit|stash|reset|clean|checkout|switch|restore|rebase|merge|worktree|tag|am|cherry-pick|revert)\b",
-    r"\bgit\s+branch\s+(?:-[dDmMcC]|--delete|--move|--copy)\b",
-    r"\bgh\s+(?:pr|release|repo|issue|api|workflow|secret|auth|gist)\b",
+    _GIT + r"(?:push|commit|reset|clean|checkout|switch|restore|rebase|am|cherry-pick|revert"
+    r"|merge(?!-base\b)|stash(?!\s+(?:list|show)\b)|worktree(?!\s+list\b)|tag(?!\s+(?:-l|--list)\b))\b",
+    _GIT + r"branch\s+(?:-[dDmMcC]|--delete|--move|--copy)\b",
+    _GH + r"(?:api|secret|auth|gist|pr(?!\s+(?:view|list|diff|checks|status)\b)"
+    r"|issue(?!\s+(?:view|list|status)\b)|release(?!\s+(?:view|list)\b)"
+    r"|repo(?!\s+(?:view|list)\b)|workflow(?!\s+(?:view|list)\b))\b",
 )
+# Short names for the built-in patterns in denial reasons; custom patterns show as written.
+DENY_LABELS = dict(zip(DEFAULT_DENY, ("default git", "default git branch", "default gh")))
 WRITE_KINDS = frozenset({"edit", "delete", "move"})
 # Shell commands can write anywhere and cannot be path-checked, so a read-only
 # run rejects them along with every write tool.
@@ -111,7 +131,8 @@ class Policy:
         decoded = subject.encode().decode("unicode_escape", errors="replace")
         for pattern in self.deny:
             if pattern.search(subject) or pattern.search(decoded):
-                return False, f"matches deny rule {pattern.pattern}"
+                label = DENY_LABELS.get(pattern.pattern, pattern.pattern)
+                return False, f"matches deny rule: {label}"
         kind = tool.get("kind")
         if self.read_only and kind in READ_ONLY_REJECTED_KINDS:
             return False, "read-only run"
@@ -586,7 +607,8 @@ def build_command(args: argparse.Namespace) -> list[str]:
     executable = shutil.which(args.devin)
     if executable is None:
         raise DevinError(f"Devin CLI not found ({args.devin!r}); install it or pass --devin <path>")
-    command = [executable, "acp"]
+    # A session in the shared daemon could outlive this process tree, so a forced stop needs in-process.
+    command = [executable, "acp", "--process-model", "in-process"]
     if args.model:
         command += ["--model", args.model]
     if args.agent_type:

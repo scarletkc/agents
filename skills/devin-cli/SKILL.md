@@ -17,11 +17,11 @@ permission requests from a local policy, and records everything in a run
 directory. It uses only the Python standard library (3.10+). Resolve the
 script relative to this installed skill, not the project being worked on.
 
-Devin must already be installed and signed in. Signing in opens a browser,
-so the user does it with `devin auth login`; the helper never authenticates
-and never changes Devin's configuration. If `devin` is missing, signed out,
-or out of quota, report that and the work that remains instead of quietly
-doing the task yourself.
+Devin must already be installed (3000.13.4 or later; `devin update` upgrades
+it) and signed in. Signing in opens a browser, so the user does it with
+`devin auth login`; the helper never authenticates and never changes Devin's
+configuration. If `devin` is missing, signed out, or out of quota, report
+that and the work that remains instead of quietly doing the task yourself.
 
 ## Run a task
 
@@ -86,9 +86,10 @@ The helper answers each request with a single-use option: `allow_once` or
 `reject_once`. It never selects `allow_session`, `allow_always`,
 `allow_always_global`, or `switch_bypass`, because those persist in Devin's
 configuration or change the session's mode. By default it rejects git
-operations that rewrite history or switch branches and worktrees, publishing
-through `gh`, and edit, delete, or move requests whose target is outside
-`--cwd` or missing. Adjust with `--deny <regex>`, `--no-default-deny`, and
+operations that rewrite history or switch branches and worktrees, and
+publishing through `gh`, while common read-only forms such as `git stash list`
+and `gh pr view` pass. It also rejects edit, delete, or move requests whose
+target is outside `--cwd` or missing. Adjust with `--deny <regex>`, `--no-default-deny`, and
 `--allow-write-root <dir>`.
 
 Shell commands are matched only against the deny patterns; a command can
@@ -123,7 +124,9 @@ denials, failed tools, the length of the answer streamed so far,
 `seconds_since_last_event`, and the summary once finished. Large tasks routinely run for an hour or more; judge a stall by
 `seconds_since_last_event`, not by elapsed time. `--timeout` (default 3600
 seconds) cancels the turn; if Devin does not acknowledge, the helper stops
-its process tree. Cancelling does not undo edits already made.
+its process tree. Cancelling does not undo edits already made, and a shell
+command Devin had started can keep running (seen on Windows), so check for
+leftover processes before reusing the worktree.
 
 ## Follow-ups
 

@@ -13,6 +13,17 @@ accepts the same fuzzy names as `devin --model` and sets the session's
 `model` and `thought_level` options; `DEVIN_MODEL` in the environment sets
 the same default. `--cloud` relays to Devin Cloud; the helper does not use it.
 
+`--process-model` (3000.13.4 and later) chooses where the session runs:
+`daemon` is a background process shared by `devin` commands, `in-process` is
+the `devin acp` process itself. The helper always passes `in-process`, so
+stopping its process tree also ends the session. An older CLI rejects the
+flag and exits during setup; `devin.stderr.log` has the message.
+
+`--refusal-fallback <models>` or `DEVIN_REFUSAL_FALLBACK` lists models to
+switch to when the provider refuses a request under its usage policy. It is
+off by default. The helper has no flag for it, but Devin inherits the
+environment variable; the model that answered may then differ from `--model`.
+
 ## Setup
 
 1. `initialize` with `protocolVersion: 1`. The result advertises
